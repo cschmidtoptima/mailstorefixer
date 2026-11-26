@@ -1,0 +1,58 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write   # nur für das Anlegen des Releases bei einem Tag
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # Bei einem Tag "v1.2.3" wird die Version aus dem Tag übernommen,
+      # sonst gilt die Version aus der Projektdatei.
+      - name: Version bestimmen
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = $env:GITHUB_REF_NAME.TrimStart('v')
+            "args=-p:Version=$v" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Single-EXE bauen
+        run: dotnet publish MailStoreFixer.csproj -c Release -o publish --nologo ${{ steps.version.outputs.args }}
+
+      - name: Prüfsumme erzeugen
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash publish/MailStoreFixer.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  MailStoreFixer.exe" | Out-File publish/MailStoreFixer.exe.sha256 -Encoding ascii
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MailStoreFixer
+          path: |
+            publish/MailStoreFixer.exe
+            publish/MailStoreFixer.exe.sha256
+
+      - name: Release anlegen
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            publish/MailStoreFixer.exe
+            publish/MailStoreFixer.exe.sha256
+          body: Änderungen siehe [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md).
